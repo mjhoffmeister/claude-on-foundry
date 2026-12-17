@@ -35,6 +35,7 @@ $testDirectory = Join-Path ([IO.Path]::GetTempPath()) ('foundry profile test ' +
 [void][IO.Directory]::CreateDirectory($testDirectory)
 $paths = @{
     DefaultProfile   = Join-Path $testDirectory 'default.json'
+    DirectProfile    = Join-Path $testDirectory 'direct.json'
     ResearchProfile  = Join-Path $testDirectory 'research.json'
     CustomProfile    = Join-Path $testDirectory 'custom.json'
     InvalidProfile   = Join-Path $testDirectory 'invalid.json'
@@ -73,6 +74,21 @@ try {
     Assert (-not $profile.PSObject.Properties['coworkEgressAllowedHosts']) 'egress omitted by default'
     Assert (-not $profile.PSObject.Properties['inferenceGatewayApiKey'] -and
         $jsonText -notmatch '(?i)accessToken|Bearer eyJ') 'no secret or API key'
+
+    & $generator -AnthropicBaseUrl $baseUrl -TenantId $tenant `
+        -DeploymentName 'alias-one', 'alias-two' -OutputPath $paths.DirectProfile -HelperPath $paths.Helper | Out-Null
+    $directProfile = Get-Content -LiteralPath $paths.DirectProfile -Raw | ConvertFrom-Json
+    Assert ($directProfile.inferenceGatewayBaseUrl -ceq $baseUrl -and
+        ($directProfile.inferenceModels.name -join ',') -ceq 'alias-one,alias-two' -and
+        $directProfile.inferenceCredentialHelperArgs[1] -ceq $tenant) 'direct values generate the same validated profile'
+
+    AssertThrows {
+        & $generator -AnthropicBaseUrl $baseUrl -TenantId $tenant -OutputPath $paths.InvalidProfile
+    } 'incomplete direct input rejected'
+    AssertThrows {
+        & $generator -Connection $connection -AnthropicBaseUrl $baseUrl -TenantId $tenant `
+            -DeploymentName 'alias-one' -OutputPath $paths.InvalidProfile
+    } 'mixed direct and connection input rejected'
 
     AssertThrows {
         & $generator -Connection $connection -OutputPath $paths.DefaultProfile

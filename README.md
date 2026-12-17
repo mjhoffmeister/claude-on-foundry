@@ -37,87 +37,61 @@ an enterprise deployment recommendation or support guarantee.
   `Get-ExecutionPolicy -List` and ask your administrator for an approved
   solution; do not bypass policy. Terraform and azd are not needed for this path.
 
-### 2. Get access and sign in
+### 2. Get the three values and sign in
 
-Ask the account owner for the tenant ID, the actual Foundry account custom
-subdomain or account endpoint, and the **deployment names (aliases)** for
-the Claude models you may use. A model catalog name is not necessarily its
-deployment alias. Ask the administrator to verify account-scoped
-**Cognitive Services User** or equivalent permission for the calling identity;
-management roles such as Owner, an Azure CLI sign-in, and a valid token alone
-do not establish inference access. This starter never assigns roles.
+Ask the Foundry account owner for the tenant ID, the account's custom-subdomain
+endpoint (or custom subdomain), and the exact **deployment aliases** for the
+Claude models you may use. A model catalog name is not necessarily its
+deployment alias.
 
-In the same Windows account, if not already signed in to the target tenant,
-sign in with your organization's approved Azure CLI method. For example, if
-browser-based login is approved, replace the placeholder and run:
+You do **not** need to own an Azure subscription, have subscription-level
+access, or install Terraform/azd for this existing-deployment path. The account
+owner or administrator must grant the calling identity account-scoped
+**Cognitive Services User** or equivalent inference permission; this starter
+does not assign roles. Then sign in to that tenant using the organization's
+approved Azure CLI method. For example, if browser-based login is approved:
 
 ```powershell
 $tenant = '<tenant-guid>'
-az login --tenant $tenant --output none
+az login --tenant $tenant --allow-no-subscriptions --output none
 ```
 
-Check the helper without displaying or saving its token:
+The flag permits a tenant sign-in when the CLI finds no subscriptions; it
+doesn't grant access to the Foundry account.
+
+The optional credential check confirms token acquisition and local claim and
+lifetime checks only; it does not prove inference permission or connectivity:
 
 ```powershell
 .\claude-desktop\Test-FoundryCredential.ps1 -TenantId $tenant
 ```
 
-A success confirms token acquisition and local claim/lifetime checks only; it
-does **not** prove inference permission, endpoint reachability, or Desktop chat.
-Never run the raw credential helper in a terminal or save its stdout.
+### 3. Generate a separate profile
 
-### 3. Find the endpoint and aliases
+Use the custom-subdomain endpoint
+`https://<custom-subdomain>.services.ai.azure.com/anthropic`. The custom
+subdomain can differ from the ARM account name. Don't append `/v1/messages` or
+use a project URL; Desktop adds the operation path. Replace the placeholders
+below with the values from the account owner. Remove the second alias if you
+have only one:
 
-If the owner supplied them, skip Azure discovery. The required base URL is
-`https://<custom-subdomain>.services.ai.azure.com/anthropic`. Use the actual
-custom subdomain, which can differ from the ARM account name. Don't append
-`/v1/messages` or use a project URL; Desktop adds the operation path.
+```powershell
+$baseUrl = 'https://<custom-subdomain>.services.ai.azure.com/anthropic'
+$tenant = '<tenant-guid>'
+$deploymentNames = @('<first-deployment-alias>', '<second-deployment-alias>')
+.\claude-desktop\New-FoundryGatewayProfile.ps1 `
+  -AnthropicBaseUrl $baseUrl -TenantId $tenant -DeploymentName $deploymentNames `
+  -OutputPath '.\foundry-profile.generated.json'
+```
 
-If you have management-plane **read** access instead, these optional commands
-read just the selected account and its deployments. Replace all placeholders;
-they do not create or change resources:
+This owner-supplied-values path needs no subscription or management-plane read
+permissions. If you already have account/deployment read access, you can
+optionally discover and validate the endpoint and aliases with Azure CLI:
 
 ```powershell
 $subscription = '<subscription-guid>'
 $resourceGroup = '<resource-group>'
 $account = '<account-name>'
-
-az account show --subscription $subscription `
-  --query '{Subscription:id,Tenant:tenantId}' --output json
-az cognitiveservices account show --subscription $subscription `
-  --resource-group $resourceGroup --name $account `
-  --query '{Account:name,CustomSubdomain:properties.customSubDomainName,Endpoint:properties.endpoint}' --output json
-az cognitiveservices account deployment list --subscription $subscription `
-  --resource-group $resourceGroup --name $account `
-  --query '[].{Alias:name,Model:properties.model.name,Format:properties.model.format,State:properties.provisioningState}' --output table
-```
-
-Check that the displayed tenant matches `$tenant`, then choose the `Alias`
-values for the intended Claude deployments in a succeeded state. The account
-owner can confirm the model and URL; the ARM `Endpoint` field may not be the
-Anthropic URL. If reads fail, request only the necessary account/deployment
-read permissions, or use the owner-supplied values instead. Read access is not
-required to generate a profile and does not prove inference authorization.
-
-### 4. Generate a separate profile
-
-In the same terminal, replace the placeholders with your real endpoint and
-**each** desired alias. Remove the second entry if you have only one. Reuse
-`$tenant` from step 2:
-
-```powershell
-$baseUrl = 'https://<custom-subdomain>.services.ai.azure.com/anthropic'
-$deploymentNames = @('<first-deployment-alias>', '<second-deployment-alias>')
-$connection = .\scripts\Get-FoundryConnection.ps1 `
-  -AnthropicBaseUrl $baseUrl -TenantId $tenant -DeploymentName $deploymentNames
-.\claude-desktop\New-FoundryGatewayProfile.ps1 `
-  -Connection $connection -OutputPath '.\foundry-profile.generated.json'
-```
-
-Alternatively, after filling in `$subscription`, `$resourceGroup`, `$account`,
-and `$deploymentNames` above, `-Discover` reads the actual custom subdomain:
-
-```powershell
 $connection = .\scripts\Get-FoundryConnection.ps1 -Discover `
   -SubscriptionId $subscription -ResourceGroupName $resourceGroup `
   -AccountName $account -TenantId $tenant -DeploymentName $deploymentNames
@@ -125,19 +99,19 @@ $connection = .\scripts\Get-FoundryConnection.ps1 -Discover `
   -Connection $connection -OutputPath '.\foundry-profile.generated.json'
 ```
 
+Discovery only reads Azure resources; it does not create or change anything.
+If you don't have this read access, use the values supplied by the account
+owner instead.
+
 The generator refuses to overwrite an existing file; choose a new output name
 when regenerating. The file contains no token or API key, but it contains an
 absolute helper path and account details. Keep it private and regenerate it if
 the starter moves or another Windows account or machine uses it. Files ending
 in `.generated.json` or `.local.json` are ignored by this starter's Git rules.
 
-An optional existing project can be recorded with `-ExistingProjectName` or
-`-ExistingProjectId` on the connection command. Direct mode checks syntax and
-conflicting IDs locally; it cannot verify that the project belongs to the
-supplied endpoint. With read permission, `-Discover -ListProjects` plus
-`-SubscriptionId`, `-ResourceGroupName`, `-AccountName`, and `-TenantId` lists
-projects; no project is selected automatically. A selected project never
-changes the account-scoped inference URL.
+Projects are not required for this account-scoped inference path. If you need
+project metadata, use the connection command with `-ExistingProjectName` or
+`-ExistingProjectId`; project discovery requires management-plane read access.
 
 For an alias Desktop doesn't recognize, a local connection JSON can add
 `behavesAs` with the full Claude model ID; generate with `-ConnectionPath`.
@@ -145,7 +119,7 @@ The model's `name` remains the deployed alias. See the
 [connection example](claude-desktop/Foundry-Bearer-Gateway.example.json); it
 is a placeholder, not an importable profile.
 
-### 5. Import and verify
+### 4. Import and verify
 
 On an unmanaged, authorized Desktop installation, open **Help > Troubleshooting
 > Enable Developer Mode**, then **Developer > Configure Third-Party Inference**.
@@ -165,11 +139,14 @@ selected service; either may incur charges. A completed chat on that alias is
 the smoke check; a successful credential test is not. Test other aliases
 separately if needed.
 
-Optionally, with authorization for a real, potentially billable request, run
-this **bounded streaming** check before Desktop; it sends a short prompt with
-up to 32 output tokens and prints only status:
+Optionally, create a connection object and, with authorization for a real,
+potentially billable request, run this **bounded streaming** check before
+Desktop. It sends a short prompt with up to 32 output tokens and prints only
+status:
 
 ```powershell
+$connection = .\scripts\Get-FoundryConnection.ps1 `
+  -AnthropicBaseUrl $baseUrl -TenantId $tenant -DeploymentName $deploymentNames
 .\scripts\Test-FoundryMessages.ps1 -Connection $connection `
   -DeploymentName $deploymentNames[0]
 ```

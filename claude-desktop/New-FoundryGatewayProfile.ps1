@@ -2,6 +2,9 @@
 param(
     $Connection,
     [string]$ConnectionPath,
+    [string]$AnthropicBaseUrl,
+    [string]$TenantId,
+    [string[]]$DeploymentName,
 
     [Parameter(Mandatory = $true)]
     [string]$OutputPath,
@@ -17,7 +20,28 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\scripts\FoundryConnection.Common.ps1"
 
-$normalizedConnection = Read-FoundryConnection -Connection $Connection -ConnectionPath $ConnectionPath
+$hasDirectInput = $PSBoundParameters.ContainsKey('AnthropicBaseUrl') -or
+    $PSBoundParameters.ContainsKey('TenantId') -or
+    $PSBoundParameters.ContainsKey('DeploymentName')
+if ($hasDirectInput) {
+    if ($null -ne $Connection -or -not [string]::IsNullOrWhiteSpace($ConnectionPath)) {
+        throw 'Use direct endpoint, tenant, and deployment values or Connection/ConnectionPath, not both.'
+    }
+    if ([string]::IsNullOrWhiteSpace($AnthropicBaseUrl) -or
+        [string]::IsNullOrWhiteSpace($TenantId) -or
+        -not $DeploymentName -or @($DeploymentName).Count -eq 0) {
+        throw 'Direct input requires AnthropicBaseUrl, TenantId, and at least one DeploymentName.'
+    }
+
+    $Connection = [pscustomobject]@{
+        anthropicBaseUrl = $AnthropicBaseUrl
+        tenantId         = $TenantId
+        deployments      = @($DeploymentName | ForEach-Object { [pscustomobject]@{ name = $_ } })
+    }
+    $normalizedConnection = Read-FoundryConnection -Connection $Connection
+} else {
+    $normalizedConnection = Read-FoundryConnection -Connection $Connection -ConnectionPath $ConnectionPath
+}
 $absoluteHelperPath = (Resolve-Path -LiteralPath $HelperPath -ErrorAction Stop).ProviderPath
 if (-not [IO.Path]::IsPathRooted($absoluteHelperPath) -or
     -not (Test-Path -LiteralPath $absoluteHelperPath -PathType Leaf)) {
