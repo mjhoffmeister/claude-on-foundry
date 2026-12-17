@@ -1,0 +1,8 @@
+{
+  "anthropicBaseUrl": "https://YOUR-CUSTOM-SUBDOMAIN.services.ai.azure.com/anthropic",
+  "tenantId": "00000000-0000-0000-0000-000000000001",
+  "deployments": [
+    { "name": "YOUR-DEPLOYMENT-ALIAS", "behavesAs": "claude-sonnet-4-6" }
+  ],
+  "project": { "name": "YOUR-EXISTING-PROJECT" }
+}

@@ -1,0 +1,8 @@
+name: claude-on-foundry
+infra:
+  provider: terraform
+hooks:
+  preprovision:
+    windows:
+      shell: pwsh
+      run: ./scripts/Invoke-FoundryPreprovision.ps1

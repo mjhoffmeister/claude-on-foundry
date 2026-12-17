@@ -1,0 +1,6 @@
+{
+  "coworkEgressAllowedHosts": [
+    "github.com",
+    "learn.microsoft.com"
+  ]
+}
