@@ -24,6 +24,9 @@ launches Claude Desktop. It uses Claude's undocumented local profile format,
 which may change. Use `-ExportOnly` to write the JSON without checking or
 changing Desktop. Setup doesn't grant inference access.
 
+**Optional:** [Set up local Work IQ](docs/work-iq.md#set-up-the-connector) to
+add Microsoft 365 context without changing your Foundry profile.
+
 An agent in [GitHub Copilot](https://docs.github.com/en/copilot/concepts/customizations/agent-skills)
 or [Claude Code](https://code.claude.com/docs/en/skills) can use the included
 [`setup-foundry-desktop` skill](.claude/skills/setup-foundry-desktop/SKILL.md):
@@ -232,5 +235,4 @@ or organization-managed policies.
 See [Troubleshooting](docs/troubleshooting.md) for auth, RBAC, network, and
 capacity failures, [Provisioning](docs/provisioning.md) for the optional
 azd/Terraform workflow, and [Validation](docs/validation.md) for the
-separately authorized live exercise. To add Microsoft 365 context without
-changing the Foundry profile, see [Local Work IQ for Claude Desktop](docs/work-iq.md).
+separately authorized live exercise.
