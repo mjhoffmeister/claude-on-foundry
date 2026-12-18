@@ -29,11 +29,26 @@ function Invoke-FoundryJson {
 }
 
 function Get-FoundryArmList {
-    param([string]$Url)
+    param([string]$Url, [switch]$RestrictToResourcePath)
     $seen = @{}
+    $scopeUri = $null
     do {
         if ($Url -notmatch '^https://management\.azure\.com/' -or $seen.ContainsKey($Url)) {
             throw 'Unexpected ARM pagination URL.'
+        }
+        if ($RestrictToResourcePath) {
+            $currentUri = $null
+            if (-not [uri]::TryCreate($Url, [uriKind]::Absolute, [ref]$currentUri) -or
+                $currentUri.Scheme -ne 'https' -or
+                -not [string]::Equals($currentUri.Host, 'management.azure.com', [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Unexpected ARM pagination URL.'
+            }
+            if (-not $scopeUri) {
+                $scopeUri = $currentUri
+            } elseif (-not [string]::Equals($currentUri.AbsolutePath, $scopeUri.AbsolutePath, [StringComparison]::Ordinal) -or
+                    -not [string]::Equals($currentUri.Authority, $scopeUri.Authority, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'Unexpected ARM pagination URL.'
+            }
         }
         $seen[$Url] = $true
         $page = Invoke-FoundryJson -Arguments @('rest', '--method', 'get', '--url', $Url, '--output', 'json', '--only-show-errors')
@@ -307,14 +322,16 @@ function Get-FoundryExplicitChecks {
 
     foreach ($pool in ($pools.Keys | Sort-Object)) {
         $usage = @($Usages | Where-Object { $_.name.value -eq $pool })
-        if (-not $UsagesAvailable -or $usage.Count -ne 1 -or $usage[0].unit -ne 'Count' -or
+        if ($UsagesAvailable -and $usage.Count -eq 1 -and $usage[0].status -eq 'Blocked') {
+            throw "Proven blocked pool ${pool}: Azure marks this quota pool Blocked."
+        } elseif (-not $UsagesAvailable -or $usage.Count -ne 1 -or $usage[0].unit -ne 'Count' -or
             $null -eq $usage[0].limit -or $null -eq $usage[0].currentValue -or $usage[0].status -eq 'Unknown') {
             $checks.Add([pscustomobject]@{
                 check = "quota/$pool"; status = 'unknown'
                 detail = 'Quota or normalized Count units unavailable; verify cumulative demand manually in Foundry.'
             })
-        } elseif ($usage[0].status -eq 'Blocked' -or $pools[$pool] -gt ($usage[0].limit - $usage[0].currentValue)) {
-            throw "Proven quota shortfall/blocked pool ${pool}: cumulative incremental request $($pools[$pool]), remaining $($usage[0].limit - $usage[0].currentValue)."
+        } elseif ($pools[$pool] -gt ($usage[0].limit - $usage[0].currentValue)) {
+            throw "Proven quota shortfall in pool ${pool}: cumulative incremental request $($pools[$pool]), remaining $($usage[0].limit - $usage[0].currentValue)."
         } else {
             $checks.Add([pscustomobject]@{
                 check = "quota/$pool"; status = 'verified'
@@ -418,7 +435,7 @@ function Get-FoundryLegalCapacity {
 }
 
 function Get-FoundryAllocation {
-    param([object[]]$Selections, [hashtable]$Remaining)
+    param([object[]]$Selections, [hashtable]$Remaining, [switch]$UseMinimumCapacity)
 
     $result = @{}
     foreach ($group in ($Selections | Group-Object { $_.rule.pool })) {
@@ -445,6 +462,7 @@ function Get-FoundryAllocation {
 
         if ($budget -lt $minimumTotal) { throw "Proven quota shortfall in pool $($group.Name): minimum requests exceed remaining quota." }
         if (-not $automatic.Count) { continue }
+        if ($UseMinimumCapacity) { continue }
 
         # Find a shared water level, then distribute indivisible final increments by alias.
         $low = [long]0
@@ -488,7 +506,8 @@ function Resolve-FoundryRegionDefaults {
         [object[]]$Usages,
         [string]$Location,
         [string]$AccountSku,
-        [switch]$UseModelAlias
+        [switch]$UseModelAlias,
+        [switch]$UseMinimumCapacity
     )
 
     $remaining = @{}
@@ -615,7 +634,7 @@ function Resolve-FoundryRegionDefaults {
         } else { -1 }
         if ($classRank -gt 0) { return }
 
-        $allocations = Get-FoundryAllocation $selected.ToArray() $remaining
+        $allocations = Get-FoundryAllocation $selected.ToArray() $remaining -UseMinimumCapacity:$UseMinimumCapacity
         $capacityRank = (($selected | Group-Object { $_.rule.pool } | Sort-Object Name | ForEach-Object {
             $poolTotal = [long]0
             foreach ($member in $_.Group) { $poolTotal += $allocations[$member.alias] }

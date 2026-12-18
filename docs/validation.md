@@ -12,6 +12,35 @@ unredacted plan JSON, or chat logs in the starter.
 | Authorized live deployment | New account and child project, selected Claude deployment, read-only reuse of the project, and a bounded streaming Messages request | Desktop chat behavior |
 | Desktop | Import/apply and relaunch, preliminary credentials check, and a completed chat against the explicit alias | Enterprise approval or a general support guarantee |
 
+## Guided setup checks
+
+The dated results below describe the workflows actually exercised at the time;
+they are not evidence that the newer guided entry points were run live.
+Local tests and read-only `-ListOptions` can check the guided interface
+without authorizing Azure writes or inference. Existing deployments can use
+owner-supplied values without any Azure management calls; discovery instead
+requires appropriate read access and validates aliases against the account's
+successfully provisioned Claude deployments. The legacy
+`Get-FoundryConnection.ps1 -Discover` does not validate those aliases.
+
+A fresh guided run needs a human-operated terminal and separate approval of
+Marketplace terms and the reviewed saved plan. Run
+`.\tests\Test-FoundryDesktopActivation.ps1` to exercise profile selection and
+failure handling against isolated stores with a simulated launch. The guided
+commands require Claude Desktop to be fully quit before activation; `-ExportOnly`
+leaves the app untouched. `DesktopLaunched` means Windows accepted the launch
+request, not that Desktop is ready, inference permission is granted, or a chat
+will succeed. Azure deployment and any connection test or inference request
+require appropriate authorization; inference can incur charges.
+
+### Existing deployments: Desktop activation smoke test (2026-12-18)
+
+The script-only and Copilot skill routes each started with an empty profile
+library, saved and selected an unmanaged Windows Desktop profile, and
+dispatched a launch. The two exports matched byte-for-byte, and the model
+picker showed Haiku 5.5, Sonnet 5.5, and Opus 5.5. This exercise used an
+existing gateway and did not run inference or modify Azure resources.
+
 ## Implementation verification: 2026-12-17
 
 | Executed check | Outcome |

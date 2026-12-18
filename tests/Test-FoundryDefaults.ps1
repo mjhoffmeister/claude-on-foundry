@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\scripts\Foundry-Discovery.ps1"
+. "$PSScriptRoot\..\scripts\FoundryDesktop.Selection.ps1"
 
 foreach ($functionName in @('Get-FoundryLocalStateResources', 'Test-FoundryDomainAvailability')) {
     Get-Command $functionName -CommandType Function -ErrorAction Stop | Out-Null
@@ -80,6 +81,43 @@ Assert-Throws { Test-FoundryDeploymentOwnership @($stateResource) 'sonnet' $depl
     '*changes only the casing*' 'Case-only rename cannot replace the existing deployment'
 Assert-Equal (Test-FoundryDeploymentOwnership @($stateResource) 'Sonnet' "$deploymentId-other") $false 'Exact address alone cannot establish ownership'
 
+& {
+    $startUrl = 'https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CognitiveServices/locations/eastus/models?api-version=2024-10-01'
+    $nextUrl = 'https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CognitiveServices/locations/westus/models?api-version=2024-10-01&$skiptoken=abc'
+    $pages = @{
+        $startUrl = [pscustomobject]@{ value = @([pscustomobject]@{ id = 'a' }); nextLink = $nextUrl }
+        $nextUrl = [pscustomobject]@{ value = @([pscustomobject]@{ id = 'b' }); nextLink = $null }
+    }
+
+    function Invoke-FoundryJson {
+        param([string]$Command = 'az', [string[]]$Arguments)
+        $url = $Arguments[[array]::IndexOf($Arguments, '--url') + 1]
+        if (-not $pages.ContainsKey($url)) { throw "Unexpected URL $url" }
+        $pages[$url]
+    }
+
+    Assert-Equal @(Get-FoundryArmList $startUrl).Count 2 'Default ARM pagination keeps compatibility without path restriction'
+    Assert-Throws { @(Get-FoundryArmList $startUrl -RestrictToResourcePath) | Out-Null } '*Unexpected ARM pagination URL.*' 'Restricted ARM pagination rejects nextLink path changes'
+}
+
+& {
+    $startUrl = 'https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CognitiveServices/locations/eastus/models?api-version=2024-10-01'
+    $nextUrl = 'https://management.azure.com/subscriptions/11111111-1111-1111-1111-111111111111/providers/Microsoft.CognitiveServices/locations/eastus/models?api-version=2024-10-01&$skiptoken=abc'
+    $pages = @{
+        $startUrl = [pscustomobject]@{ value = @([pscustomobject]@{ id = 'a' }); nextLink = $nextUrl }
+        $nextUrl = [pscustomobject]@{ value = @([pscustomobject]@{ id = 'b' }); nextLink = $null }
+    }
+
+    function Invoke-FoundryJson {
+        param([string]$Command = 'az', [string[]]$Arguments)
+        $url = $Arguments[[array]::IndexOf($Arguments, '--url') + 1]
+        if (-not $pages.ContainsKey($url)) { throw "Unexpected URL $url" }
+        $pages[$url]
+    }
+
+    Assert-Equal @(Get-FoundryArmList $startUrl -RestrictToResourcePath).Count 2 'Restricted ARM pagination allows query-only changes on the same scoped path'
+}
+
 $sku = New-TestSku 'standard' 'shared' 5 30 @(15, 25)
 $model = New-TestModel 'claude-sonnet-example' 'S0' @($sku)
 $sku.capacity.maximum = 20
@@ -109,6 +147,9 @@ $checks = @(Get-FoundryExplicitChecks $explicitMap @($partialModel) $quota $true
 Assert-Equal @($checks | Where-Object { $_.check -eq 'capacity/a' -and $_.status -eq 'unknown' }).Count 1 'Explicit capacity reports incomplete bounds as unknown'
 Assert-Equal @($checks | Where-Object { $_.check -eq 'catalog/a' -and $_.status -eq 'verified' }).Count 1 'Listed explicit model and SKU are independently verified'
 Assert-Equal @($checks | Where-Object { $_.check -eq 'quota/pool-a' -and $_.status -eq 'verified' }).Count 1 'Known quota is still checked when capacity bounds are missing'
+$blockedQuota = @([pscustomobject]@{ name = @{ value = 'pool-a' }; status = 'Blocked' })
+Assert-Throws { Get-FoundryExplicitChecks $explicitMap @($partialModel) $blockedQuota $true $true 'S0' 'example' } `
+    '*blocked pool pool-a*' 'An explicitly blocked quota pool cannot be overridden even without numeric quota metadata'
 $explicitMap.a.capacity = 21
 Assert-Throws { Get-FoundryExplicitChecks $explicitMap @($partialModel) $quota $true $true 'S0' 'example' } '*Proven quota shortfall*' 'Explicit inputs cannot bypass a proven quota shortfall'
 $explicitMap.a.capacity = 1000001
@@ -189,6 +230,9 @@ Assert-Equal $r.b 70 'Explicit capacity reserved once'
 $r = Get-FoundryAllocation @((New-Selection a (New-Rule -Step 10 -Minimum 10)), (New-Selection b (New-Rule -Step 10 -Minimum 10))) @{ shared = 55 }
 Assert-Equal $r.a 30 'Legal final step'
 Assert-Equal $r.b 20 'No illegal fractional step'
+$r = Get-FoundryAllocation @((New-Selection a (New-Rule -Step 10 -Minimum 10)), (New-Selection b (New-Rule -Step 10 -Minimum 10))) @{ shared = 55 } -UseMinimumCapacity
+Assert-Equal $r.a 10 'Minimum policy keeps automatic capacities at legal minima'
+Assert-Equal $r.b 10 'Minimum policy does not consume extra shared quota'
 $r = Get-FoundryAllocation @((New-Selection a (New-Rule -Allowed @(1, 5, 20))), (New-Selection b (New-Rule -Pool other))) @{ shared = 17; other = 4 }
 Assert-Equal $r.a 5 'Sparse allowed capacities'
 Assert-Equal $r.b 4 'Independent quota pools'
@@ -216,4 +260,47 @@ for ($budget = 3; $budget -le 100; $budget++) {
     if ($r.a -gt 15 -or $r.b -gt 70 -or $r.c -gt 30) { throw 'Allocation exceeded an individual cap.' }
 }
 
-Write-Output 'PASS: state ownership casing, capacity rules, feasible selection, shared-quota allocation, and typed JSON.'
+& {
+    function Assert-FoundryContext { param([string]$SubscriptionId, [string]$TenantId) }
+    function Get-FoundryCatalog { param([string]$SubscriptionId, [string]$Location) @((New-TestModel 'claude-sonnet-test' 'S0' @((New-TestSku 'standard' 'shared' 10 40)))) }
+    function Get-FoundryUsages { param([string]$SubscriptionId, [string]$Location) @((New-TestUsage 'shared' 35)) }
+
+    $guided = Get-FoundryDesktopSelection -SubscriptionId $subscription -TenantId $subscription -Location 'example'
+    Assert-Equal ($guided.Selection.deployments -is [pscustomobject]) $true 'Selection deployments are returned as PSCustomObject'
+    Assert-Equal $guided.Selection.deployments.'claude-sonnet-test'.capacity 10 'Guided selection defaults to the smallest verified legal capacity'
+    Assert-Equal $guided.Options.selection_source 'automatic' 'Guided selection reports automatic source when verified'
+
+    $legacy = Get-FoundryDesktopSelection -SubscriptionId $subscription -TenantId $subscription -Location 'example' -CapacityPolicy 'legacy-maximum'
+    Assert-Equal $legacy.Selection.deployments.'claude-sonnet-test'.capacity 35 'Legacy selection preserves maximum shared-quota allocation behavior'
+}
+
+& {
+    function Assert-FoundryContext { param([string]$SubscriptionId, [string]$TenantId) }
+    function Get-FoundryCatalog { throw 'catalog unavailable' }
+    function Get-FoundryUsages { throw 'quota unavailable' }
+
+    $path = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($path, '{"sonnet":{"model":"claude-sonnet-test"}}', [Text.UTF8Encoding]::new($false))
+        $result = Get-FoundryDesktopSelection -SubscriptionId $subscription -TenantId $subscription `
+            -Location 'example' -AccountSku 'S0' -DeploymentSpecPath $path
+        Assert-Equal ($null -eq $result.Selection) $true 'Incomplete explicit deployment specs return no selection when automatic evidence is unavailable'
+        Assert-Equal @($result.Checks | Where-Object { $_.check -eq 'selection/explicit' -and $_.status -eq 'unknown' }).Count 1 `
+            'Incomplete explicit deployment specs surface an unknown selection check'
+    } finally {
+        Remove-Item -LiteralPath $path -Force
+    }
+}
+
+& {
+    function Assert-FoundryContext { param([string]$SubscriptionId, [string]$TenantId) }
+    function Get-FoundryCatalog { @() }
+    function Get-FoundryUsages { @() }
+
+    $explicit = '{"sonnet":{"model":"claude-sonnet-test","version":"1","sku":"standard","capacity":10,"upgrade_policy":"NoAutoUpgrade"}}' | ConvertFrom-Json
+    Assert-Throws {
+        Get-FoundryDesktopSelection -SubscriptionId $subscription -TenantId $subscription -Location 'example' -AccountSku 'S0' -DeploymentSpec $explicit
+    } '*Proven unavailable catalog selection*' 'Complete explicit deployment specs reject proven unavailable catalog selections'
+}
+
+Write-Output 'PASS: state ownership casing, ARM path restriction, capacity rules, selection policies, explicit-validation behavior, shared-quota allocation, and typed JSON.'

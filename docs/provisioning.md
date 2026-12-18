@@ -1,4 +1,4 @@
-# Optional provisioning with azd and Terraform
+# Provisioning with azd and Terraform
 
 Skip this guide if you already have the account endpoint, tenant ID, and
 deployment aliases needed by the [Desktop quickstart](../README.md).
@@ -74,7 +74,83 @@ explicitly by name in account context or by full ARM ID, and must already
 belong to the selected existing account. Project selection doesn't change
 the account-scoped Anthropic inference URL.
 
+## Guided fresh start
+
+From the starter root, install Azure CLI, azd, Terraform 1.9 or later within
+major version 1, PowerShell 7, Windows PowerShell 5.1 and Claude Desktop.
+Use approved Azure CLI and azd authentication before starting; the script
+does not sign in or change global authentication settings. Confirm the
+authorized tenant and enabled subscription, provider registration, permissions,
+region, network policy, routing, pricing and Marketplace eligibility with
+your administrator. It does not register providers or assign roles.
+
+Run this in a **human-operated interactive terminal**, replacing the
+placeholders. Omitting deployment fields requests an automatic suggestion:
+
+```powershell
+pwsh -NoProfile -File .\scripts\New-FoundryDesktop.ps1 `
+  -SubscriptionId '<subscription-guid>' -TenantId '<tenant-guid>' `
+  -EnvironmentName '<new-environment-name>'
+```
+
+Before running the default flow, fully quit Claude Desktop. The script
+revalidates Desktop state, applies the generated profile to the requested
+Desktop profile name (default `Foundry Gateway`), and launches Desktop after
+successful profile generation. Use `-ExportOnly` to keep the previous
+profile-file-only behavior with no Desktop checks or activation.
+
+The script prompts for missing values, including actual organization name,
+country code and industry. Enter attestation locally; never provide
+credentials to an agent. The suggested selection uses the smallest verified
+legal capacity rather than consuming the available pool. If catalog or quota
+metadata is incomplete, independently verify the exact selection and missing
+rules with an authorized source; unknown is not verified, and a confirmed
+conflict or quota shortfall cannot be overridden. Review capacity units, cost
+and data routing. `-Location` and `-AccountSku` can constrain the selection.
+For an explicit selection, use `-DeploymentName` with optional `-Model`,
+`-ModelVersion`, `-DeploymentSku`, `-Capacity`, and `-UpgradePolicy`, or
+use `-DeploymentSpecPath` for an alias-keyed JSON deployment map like the
+one in the [advanced manual procedure](#fresh-start-new-account-and-project).
+
+New resources use the starter's default names and public network access
+defaults to `Enabled`. Use `-PublicNetworkAccess Disabled` only when an
+approved private network path is independently configured. The script creates
+and selects a new local azd environment; it must not reuse an existing one.
+It requires separate affirmative human approvals for Marketplace terms and
+the actual reviewed saved Terraform plan. It applies only that plan. A
+decline, unknown prerequisite, failed stage or changed plan is not permission
+to continue; preserve the owning environment and state. No agent may answer
+the prompts, supply approvals, or run the fresh flow unattended.
+
+For read-only structured options without an azd environment, profile write or
+interactive terminal, run:
+
+```powershell
+pwsh -NoProfile -File .\scripts\New-FoundryDesktop.ps1 -ListOptions `
+  -SubscriptionId '<subscription-guid>' -TenantId '<tenant-guid>'
+```
+
+`-Location` and `-AccountSku` may be supplied as selection filters. On success
+the normal run returns `ProfilePath`, `DeploymentAliases`, `DesktopProfileId`,
+`DesktopProfileName`, and `DesktopLaunched`; `-ExportOnly` returns only
+`ProfilePath` and `DeploymentAliases`. The default profile file is
+`$HOME\.claude-on-foundry\desktop\foundry-profile.json`; use `-OutputPath` for
+a new filename because existing profiles are not overwritten. If deployment
+succeeded but profile generation failed, preserve the environment and use
+[output-only recovery](#recover-the-profile-without-redeploying), not a second
+deployment. If deployment and profile generation succeeded but Desktop
+activation failed, close Desktop and retry activation without redeploying, as
+directed by the script error output. Follow the [Desktop verification
+checklist](../README.md#4-verify-after-activation) only with the necessary
+inference authorization. Profile creation and activation alone prove neither
+permission nor a successful chat. For cleanup, follow
+[State and cleanup](#state-and-cleanup) using the environment that owns the
+resources.
+
 ## Fresh start: new account and project
+
+This is the advanced manual alternative to the guided fresh start, not a
+prerequisite for it.
 
 These Windows PowerShell examples start at the starter root. Replace every
 placeholder with an approved value; do not copy another environment's state.
@@ -216,12 +292,14 @@ Review the model's routing and Marketplace terms before enabling writes.
    Generate the Desktop profile from the resulting connection output.
 
 6. Ask an authorized administrator to grant account-scoped inference access;
-   this starter never assigns roles. Import the profile into Desktop, apply
-   and relaunch, run the preliminary credentials check and complete a real
-   chat using the selected alias. A successful credentials check alone is not
-   a successful inference test. An optional bounded streaming request is
-   described in [Validation](validation.md); it sends inference and can incur
-   charges, so run it only when separately authorized.
+   this starter never assigns roles. The default guided flow then selects and
+   launches the configured Desktop profile automatically if Desktop is closed
+   and unmanaged. Use `-ExportOnly` only when you must import manually. Then
+   run the preliminary credentials check and complete a real chat using the
+   selected alias. A successful credentials check alone is not a successful
+   inference test. An optional bounded streaming request is described in
+   [Validation](validation.md); it sends inference and can incur charges, so
+   run it only when separately authorized.
 
 When the exercise is finished, use the [state and cleanup](#state-and-cleanup)
 procedure below. Do not use another environment's `azd down` or state.
@@ -378,8 +456,14 @@ plan instead, use the same local-state and `TF_DATA_DIR` approach shown in
 rather than a destroy plan. Don't run both. Provisioning does not install a
 Desktop profile or invoke the credential helper.
 
-For the default local azd state layout, use the `foundry_connection` output
-from the owning environment:
+### Recover the profile without redeploying
+
+For a successful deployment whose profile generation failed, or for the
+advanced workflows, use the `foundry_connection` output from the **owning**
+environment's default local azd state layout. Set `$environment` to that
+environment's name first; do not run provision or create a new environment.
+Preserve state and stop if it is missing, unreadable, or belongs to a different
+environment. Choose an unused output path if the default file already exists.
 
 ```powershell
 $statePath = (Resolve-Path ".\.azure\$environment\infra\terraform.tfstate").Path
@@ -395,6 +479,28 @@ $connection = $connectionJson | ConvertFrom-Json
 .\claude-desktop\New-FoundryGatewayProfile.ps1 `
   -Connection $connection -OutputPath '.\foundry-profile.generated.json'
 ```
+
+To retry Desktop activation for an existing generated profile, first check
+whether Desktop already selected it: an unconfirmed launch can still leave
+the new profile applied. If the profile was not installed, fully quit Claude
+Desktop and run the standalone wrapper without redeploying:
+
+```powershell
+.\scripts\Set-FoundryDesktopProfile.ps1 `
+  -ProfilePath '.\foundry-profile.generated.json' -ProfileName 'Foundry Gateway'
+```
+
+If the profile was generated with a custom helper path, pass the same trusted
+absolute helper path explicitly:
+
+```powershell
+.\scripts\Set-FoundryDesktopProfile.ps1 `
+  -ProfilePath '.\foundry-profile.generated.json' -ProfileName 'Foundry Gateway' `
+  -HelperPath 'C:\path\to\helper.cmd'
+```
+
+Use only a generated profile and helper you trust. The JSON can reference an
+absolute helper executable path.
 
 If you're using `reuse` solely for Desktop and don't want any Terraform
 state, use the [read-only or names-only quickstart](../README.md) instead.

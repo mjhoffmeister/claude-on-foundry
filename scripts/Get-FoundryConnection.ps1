@@ -24,45 +24,15 @@ if ($ListProjects -and -not $Discover) {
     throw 'ListProjects requires Discover.'
 }
 
-# A full project ID supplies the parent account context when callers don't pass it separately.
-if ($ExistingProjectId) {
-    $projectIdPattern = '(?i)^/subscriptions/([0-9a-f-]{36})/resourceGroups/([^/]+)/providers/Microsoft\.CognitiveServices/accounts/([^/]+)/projects/([^/]+)$'
-    if ($ExistingProjectId -notmatch $projectIdPattern) {
-        throw 'Invalid project resource ID.'
-    }
-
-    $idSubscription, $idGroup, $idAccount = $Matches[1], $Matches[2], $Matches[3]
-    if (($SubscriptionId -and $SubscriptionId -ine $idSubscription) -or
-        ($ResourceGroupName -and $ResourceGroupName -ine $idGroup) -or
-        ($AccountName -and $AccountName -ine $idAccount)) {
-        throw 'Project ID conflicts with the selected account.'
-    }
-    if (-not $SubscriptionId) {
-        $SubscriptionId = $idSubscription
-    }
-    if (-not $ResourceGroupName) {
-        $ResourceGroupName = $idGroup
-    }
-    if (-not $AccountName) {
-        $AccountName = $idAccount
-    }
-}
+$target = Resolve-FoundryConnectionTarget $SubscriptionId $ResourceGroupName $AccountName $ExistingProjectId
 
 if ($Discover) {
-    if (-not $SubscriptionId -or -not $ResourceGroupName -or -not $AccountName) {
+    if (-not $target.SubscriptionId -or -not $target.ResourceGroupName -or -not $target.AccountName) {
         throw 'Discovery requires SubscriptionId, ResourceGroupName, and AccountName, or an ExistingProjectId.'
     }
 
-    $subscription = [Guid]::Empty
-    if (-not [Guid]::TryParse($SubscriptionId, [ref]$subscription) -or
-        $subscription -eq [Guid]::Empty -or
-        $ResourceGroupName -notmatch '^[A-Za-z0-9._()\-]{1,90}$' -or
-        $AccountName -notmatch '^[A-Za-z0-9][A-Za-z0-9-]{0,63}$') {
-        throw 'Invalid subscription, resource group, or account name.'
-    }
-
-    $accountId = "/subscriptions/$subscription/resourceGroups/$ResourceGroupName/providers/Microsoft.CognitiveServices/accounts/$AccountName"
-    $accountContext = & az account show --subscription $subscription.ToString() --only-show-errors --output json
+    $accountId = Get-FoundryConnectionAccountId $target.SubscriptionId $target.ResourceGroupName $target.AccountName
+    $accountContext = & az account show --subscription ($accountId -split '/')[2] --only-show-errors --output json
     if ($LASTEXITCODE -ne 0) {
         throw 'Azure subscription lookup failed. Check the existing CLI session and subscription access.'
     }
@@ -84,18 +54,7 @@ if ($Discover) {
         return
     }
 
-    $accountJson = & az cognitiveservices account show --ids $accountId --only-show-errors --output json
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Azure account discovery failed. Check the existing CLI session and management-plane permissions.'
-    }
-    $account = $accountJson | ConvertFrom-Json
-
-    # Neither the ARM account name nor properties.endpoint necessarily uses the Foundry hostname.
-    $subdomain = [string]$account.properties.customSubDomainName
-    if ($subdomain -notmatch '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$') {
-        throw 'Azure account discovery returned no usable custom subdomain; supply the endpoint directly without discovery.'
-    }
-    $discoveredUrl = "https://$subdomain.services.ai.azure.com/anthropic"
+    $discoveredUrl = Get-FoundryDiscoveredEndpoint $accountId
     if ($AnthropicBaseUrl -and $AnthropicBaseUrl.TrimEnd('/') -ine $discoveredUrl) {
         throw 'Supplied endpoint conflicts with discovered account endpoint.'
     }
@@ -107,17 +66,7 @@ if ($Discover) {
         } else {
             ($ExistingProjectId -split '/')[-1]
         }
-        if ($projectName -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
-            throw 'Invalid project name.'
-        }
-
-        $projectId = "$accountId/projects/$projectName"
-        $projectUrl = "https://management.azure.com${projectId}?api-version=2025-06-01"
-        $projectJson = & az rest --method get --url $projectUrl --only-show-errors --output json
-        if ($LASTEXITCODE -ne 0) {
-            throw 'Azure project discovery failed. Check project existence and management-plane permissions.'
-        }
-        $ExistingProjectId = ($projectJson | ConvertFrom-Json).id
+        $ExistingProjectId = Get-FoundryDiscoveredProjectId $accountId $projectName
         $ExistingProjectName = $null
     }
 }

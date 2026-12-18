@@ -11,7 +11,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\Foundry-Discovery.ps1"
+. "$PSScriptRoot\FoundryDesktop.Selection.ps1"
 
 if ($EnvironmentName) {
     if ($EnvironmentName -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') { throw 'Invalid EnvironmentName.' }
@@ -66,6 +66,10 @@ if ($EnvironmentName -and $envValues.FOUNDRY_MODE -eq 'add-deployments') {
     $AccountSku = $account.sku.name
 }
 
+if ($DeploymentSpecPath) {
+    $DeploymentSpecPath = [IO.Path]::GetFullPath($DeploymentSpecPath)
+}
+
 if (-not $OutputPath) {
     if (-not $EnvironmentName) { throw 'Supply OutputPath or an explicit EnvironmentName.' }
     $OutputPath = Join-Path (Split-Path $PSScriptRoot) ".azure\$EnvironmentName\foundry-defaults.json"
@@ -73,90 +77,25 @@ if (-not $OutputPath) {
 if ($Refresh) { $OutputPath = "$OutputPath.proposed.json" }
 if (Test-Path -LiteralPath $OutputPath) { throw "Output exists; not overwriting $OutputPath." }
 
-$specs = if ($DeploymentSpecPath) {
-    Get-Content -LiteralPath $DeploymentSpecPath -Raw | ConvertFrom-Json
-} else { [pscustomobject]@{ sonnet = [pscustomobject]@{} } }
-Assert-FoundryDeploymentMap $specs -AllowAutomatic
-if (-not @($specs.PSObject.Properties).Count) { throw 'Select at least one deployment.' }
-
-$regions = if ($Location) { @($Location) } else {
-    @(Get-FoundryArmList "https://management.azure.com/subscriptions/$SubscriptionId/locations?api-version=2022-12-01" |
-        Sort-Object name | ForEach-Object { $_.name })
-}
-
-$solutions = @()
-$limitations = @()
-$explicitCatalog = @()
-$explicitUsages = @()
-$explicitCatalogAvailable = $false
-$explicitUsagesAvailable = $false
-foreach ($region in $regions) {
-    $catalog = @()
-    $usages = @()
-    $catalogAvailable = $false
-    $usagesAvailable = $false
-    try {
-        $catalog = @(Get-FoundryCatalog $SubscriptionId $region)
-        $catalogAvailable = $true
-    } catch {
-        $limitations += "${region} catalog: $($_.Exception.Message)"
-    }
-    try {
-        $usages = @(Get-FoundryUsages $SubscriptionId $region)
-        $usagesAvailable = $true
-    } catch {
-        $limitations += "${region} quota: $($_.Exception.Message)"
-    }
-
-    if ($Location -and $region -eq $Location) {
-        $explicitCatalog = $catalog
-        $explicitUsages = $usages
-        $explicitCatalogAvailable = $catalogAvailable
-        $explicitUsagesAvailable = $usagesAvailable
-    }
-    if (-not $catalogAvailable -or -not $usagesAvailable -or -not $catalog.Count) { continue }
-
-    try {
-        $solutions += Resolve-FoundryRegionDefaults -Specs $specs -Catalog $catalog -Usages $usages `
-            -Location $region -AccountSku $AccountSku -UseModelAlias:(-not $DeploymentSpecPath)
-    } catch {
-        $limitations += "${region}: $($_.Exception.Message)"
+$selectionResult = Get-FoundryDesktopSelection -SubscriptionId $SubscriptionId -TenantId $TenantId `
+    -Location $Location -AccountSku $AccountSku -DeploymentSpecPath $DeploymentSpecPath `
+    -CapacityPolicy 'legacy-maximum'
+foreach ($limitation in @($selectionResult.Limitations | Select-Object -Unique)) { Write-Warning $limitation }
+foreach ($check in @($selectionResult.Checks)) {
+    if ($check.status -eq 'unknown') {
+        Write-Warning "$($check.check): $($check.detail)"
     }
 }
-
-foreach ($limitation in ($limitations | Select-Object -Unique)) { Write-Warning $limitation }
-if (-not $solutions.Count) {
-    $completeExplicit = $Location -and $AccountSku -and $DeploymentSpecPath
-    if ($completeExplicit) {
-        foreach ($property in $specs.PSObject.Properties) {
-            $spec = $property.Value
-            if (-not $spec.model -or -not $spec.version -or -not $spec.sku -or
-                $null -eq $spec.capacity -or -not $spec.upgrade_policy) {
-                $completeExplicit = $false
-            }
-        }
-    }
-    if (-not $completeExplicit) {
-        throw 'No verified automatic defaults could be established. For a manually verified selection, supply -Location, -AccountSku and -DeploymentSpecPath with JSON keyed by alias; each value must contain model, version, sku, positive integer capacity and upgrade_policy. Check missing capacity bounds, quota and eligibility in the Foundry portal. No Azure values were changed.'
-    }
-
-    $explicitChecks = @(Get-FoundryExplicitChecks -Deployments $specs -Catalog $explicitCatalog `
-        -Usages $explicitUsages -CatalogAvailable $explicitCatalogAvailable -UsagesAvailable $explicitUsagesAvailable `
-        -AccountSku $AccountSku -Location $Location)
-    foreach ($check in $explicitChecks) {
-        if ($check.status -eq 'unknown') {
-            Write-Warning "$($check.check): $($check.detail)"
-        }
-    }
+if (-not $selectionResult.Selection) {
+    throw 'No verified automatic defaults could be established. For a manually verified selection, supply -Location, -AccountSku and -DeploymentSpecPath with JSON keyed by alias; each value must contain model, version, sku, positive integer capacity and upgrade_policy. Check missing capacity bounds, quota and eligibility in the Foundry portal. No Azure values were changed.'
+}
+if ($selectionResult.Options.selection_source -eq 'explicit') {
     Write-Warning 'Saving the exact explicit user selection, not an automatically calculated maximum. Resolve unknown checks and Marketplace eligibility manually before provisioning.'
-    $solutions = @([pscustomobject]@{ location = $Location; account_sku = $AccountSku; deployments = $specs })
 }
-# Quota classes are not numerically comparable. Break ties between equally
-# recommended solutions in the same class by capacity, then by region.
-$solution = @($solutions | Sort-Object recommendation, quota_class,
-    @{ Expression = { $_.capacity_rank }; Descending = $true }, location, tie_break)[0]
+
+$solution = $selectionResult.Selection
 $document = [ordered]@{ location = $solution.location; account_sku = $solution.account_sku; deployments = $solution.deployments }
-Assert-FoundryDeploymentMap (($solution.deployments | ConvertTo-Json -Depth 15) | ConvertFrom-Json)
+Assert-FoundryDeploymentMap (($document.deployments | ConvertTo-Json -Depth 15) | ConvertFrom-Json)
 $parent = Split-Path ([IO.Path]::GetFullPath($OutputPath))
 [IO.Directory]::CreateDirectory($parent) | Out-Null
 $json = $document | ConvertTo-Json -Depth 20

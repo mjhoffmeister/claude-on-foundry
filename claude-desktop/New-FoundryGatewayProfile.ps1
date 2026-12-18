@@ -19,6 +19,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\scripts\FoundryConnection.Common.ps1"
+. "$PSScriptRoot\..\scripts\FoundryDesktop.Profile.ps1"
 
 $hasDirectInput = $PSBoundParameters.ContainsKey('AnthropicBaseUrl') -or
     $PSBoundParameters.ContainsKey('TenantId') -or
@@ -42,25 +43,9 @@ if ($hasDirectInput) {
 } else {
     $normalizedConnection = Read-FoundryConnection -Connection $Connection -ConnectionPath $ConnectionPath
 }
-$absoluteHelperPath = (Resolve-Path -LiteralPath $HelperPath -ErrorAction Stop).ProviderPath
-if (-not [IO.Path]::IsPathRooted($absoluteHelperPath) -or
-    -not (Test-Path -LiteralPath $absoluteHelperPath -PathType Leaf)) {
-    throw 'HelperPath must resolve to an existing absolute file path.'
-}
-
-$allowedHosts = @()
-if ($WebResearchEgress) {
-    $allowedHosts += 'github.com', 'learn.microsoft.com'
-}
-
-$namedHostPattern = '^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$'
-foreach ($hostName in $AdditionalEgressAllowedHost) {
-    if ($hostName.Length -gt 253 -or $hostName -notmatch $namedHostPattern) {
-        throw "Invalid named egress host: $hostName"
-    }
-    $allowedHosts += $hostName.ToLowerInvariant()
-}
-$allowedHosts = @($allowedHosts | Select-Object -Unique)
+$absoluteHelperPath = Resolve-FoundryDesktopHelperPath $HelperPath
+$allowedHosts = @(Get-FoundryDesktopEgressHosts -WebResearchEgress:$WebResearchEgress `
+    -AdditionalEgressAllowedHost $AdditionalEgressAllowedHost)
 
 $profile = [ordered]@{
     inferenceProvider               = 'gateway'
