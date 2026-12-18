@@ -112,3 +112,7 @@ administrator must grant account-scoped inference permission; the scripts do
 not assign it. See the [verification checklist](../../../README.md#4-verify-after-activation),
 [troubleshooting](../../../docs/troubleshooting.md), and
 [state and cleanup](../../../docs/provisioning.md#state-and-cleanup).
+
+For an explicit request to add Microsoft 365 context, use the separate
+[`setup-foundry-work-iq` skill](../setup-foundry-work-iq/SKILL.md). Do not
+install or configure Work IQ during inference setup.

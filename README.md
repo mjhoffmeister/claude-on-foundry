@@ -232,4 +232,5 @@ or organization-managed policies.
 See [Troubleshooting](docs/troubleshooting.md) for auth, RBAC, network, and
 capacity failures, [Provisioning](docs/provisioning.md) for the optional
 azd/Terraform workflow, and [Validation](docs/validation.md) for the
-separately authorized live exercise.
+separately authorized live exercise. To add Microsoft 365 context without
+changing the Foundry profile, see [Local Work IQ for Claude Desktop](docs/work-iq.md).
